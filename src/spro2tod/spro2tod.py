@@ -6,6 +6,7 @@ Reads a SPRO file (ZIP archive containing SQLite timing database) and
 outputs all ToD values for all bibs across both Start and Finish channels.
 """
 
+import argparse
 import csv
 import os
 import sqlite3
@@ -134,13 +135,14 @@ def extract_run_data(conn: sqlite3.Connection, run: int) -> List[Tuple[int, int,
     return results
 
 
-def process_spro(spro_path: str, output_path: str) -> None:
+def process_spro(spro_path: str, output_path: str, run_filter: Optional[int] = None) -> None:
     """
     Process a SPRO file and output CSV of all ToD values.
 
     Args:
         spro_path: Path to the .spro file
         output_path: Path for output CSV
+        run_filter: If specified, only extract data for this run number
     """
     spro_full_path = os.path.abspath(spro_path)
     output_full_path = os.path.abspath(output_path)
@@ -168,6 +170,13 @@ def process_spro(spro_path: str, output_path: str) -> None:
         runs = get_runs(conn)
         bibs = set()
 
+        # Filter runs if specified
+        if run_filter is not None:
+            if run_filter not in runs:
+                print(f"Error: Run {run_filter} not found. Available runs: {runs}", file=sys.stderr)
+                sys.exit(1)
+            runs = [run_filter]
+
         for run in runs:
             run_data = extract_run_data(conn, run)
             all_data.extend(run_data)
@@ -176,7 +185,7 @@ def process_spro(spro_path: str, output_path: str) -> None:
 
         conn.close()
 
-        print(f"Extracted times for {len(bibs)} bibs and {len(runs)} runs")
+        print(f"Extracted times for {len(bibs)} bibs and {len(runs)} run(s)")
 
         # Sort by bib, then run, then channel (Start before Finish)
         all_data.sort(key=lambda x: (x[0], x[1], x[2] != "Start"))
@@ -255,15 +264,31 @@ def prompt_for_input(prompt: str, default: Optional[str] = None) -> str:
 
 def main():
     """CLI entry point."""
-    if len(sys.argv) > 3:
-        print(f"Usage: {sys.argv[0]} [file.spro] [output.csv]", file=sys.stderr)
-        print("\nExtracts all Time of Day values from a SPRO file.", file=sys.stderr)
-        print("If no arguments provided, prompts for input.", file=sys.stderr)
-        sys.exit(1)
+    parser = argparse.ArgumentParser(
+        description="Extract Time of Day (ToD) data from Vola SPRO files."
+    )
+    parser.add_argument(
+        "spro_file",
+        nargs="?",
+        help="Path to the .spro file"
+    )
+    parser.add_argument(
+        "output_file",
+        nargs="?",
+        help="Path for output CSV (default: <input>-tod.csv)"
+    )
+    parser.add_argument(
+        "-r", "--run",
+        type=int,
+        metavar="NUM",
+        help="Extract only the specified run number"
+    )
+
+    args = parser.parse_args()
 
     # Get input file
-    if len(sys.argv) >= 2:
-        spro_path = sys.argv[1]
+    if args.spro_file:
+        spro_path = args.spro_file
     else:
         spro_path = prompt_for_input("SPRO file")
 
@@ -277,9 +302,9 @@ def main():
 
     # Get output file
     default_output = get_default_output_path(spro_path)
-    if len(sys.argv) == 3:
-        output_path = sys.argv[2]
-    elif len(sys.argv) == 2:
+    if args.output_file:
+        output_path = args.output_file
+    elif args.spro_file:
         output_path = default_output
     else:
         output_path = prompt_for_input("Output CSV file", default_output)
@@ -293,7 +318,7 @@ def main():
             print("Aborted.")
             sys.exit(0)
 
-    process_spro(spro_path, output_path)
+    process_spro(spro_path, output_path, run_filter=args.run)
 
 
 if __name__ == '__main__':
